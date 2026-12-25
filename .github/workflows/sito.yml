@@ -40,7 +40,18 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --omit=dev --prefix interattivo
+      # i PDF e gli ePub già caricati: la pagina di ogni volume mostra i pulsanti solo per quelli
+      - run: |
+          if gh release view libri -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release view libri -R "$GITHUB_REPOSITORY" --json assets --jq '[.assets[] | {name, size, url}]' > "$RUNNER_TEMP/libri.json"
+          else
+            echo '[]' > "$RUNNER_TEMP/libri.json"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: interattivo/sito/costruisci.sh manuale "$RUNNER_TEMP/sito" interattivo/sito/testata/testata.json
+        env:
+          LIBRI: ${{ runner.temp }}/libri.json
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ${{ runner.temp }}/sito

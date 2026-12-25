@@ -1,0 +1,89 @@
+name: Prepara PDF ed ePub
+
+# Rifà il PDF e l'ePub dei volumi pronti che sono cambiati, li carica nella release «libri» e aggiorna il sito.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: libri
+  cancel-in-progress: false
+
+env:
+  STATO: ${{ github.workspace }}/stato.json
+  USCITA: ${{ github.workspace }}/uscita
+
+jobs:
+  libri:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/math3-agent
+          ref: main
+          path: strumenti
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository_owner }}/math3-handbook
+          ref: it/S19-onde
+          path: manuale
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - id: elenco
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view libri -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create libri -R "$GITHUB_REPOSITORY" --title "PDF ed ePub dei volumi" \
+              --notes "I file da scaricare, rifatti da soli quando un testo cambia. Testi con licenza CC BY-NC-SA 4.0, da Math 3.0 di Duc-Tam Nguyen."
+          gh release download libri -R "$GITHUB_REPOSITORY" -p stato.json -O "$STATO" || echo '{}' > "$STATO"
+          node strumenti/interattivo/sito/da-rifare.js manuale "$STATO" | tee elenco.txt
+          echo "quanti=$(wc -l < elenco.txt)" >> "$GITHUB_OUTPUT"
+      - if: steps.elenco.outputs.quanti != '0'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: strumenti/uv.lock
+      - if: steps.elenco.outputs.quanti != '0'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends texlive-xetex texlive-latex-extra texlive-pictures \
+            texlive-fonts-extra texlive-lang-italian poppler-utils fonts-cabin
+          npm ci --prefix strumenti/interattivo
+      - if: steps.elenco.outputs.quanti != '0'
+        id: costruzione
+        run: |
+          mkdir -p "$USCITA"
+          while read -r codice pagina firma; do
+            echo "::group::$codice $pagina"
+            if strumenti/interattivo/stampa/stampa.sh manuale "$USCITA" "$codice" </dev/null &&
+               [ -s "$USCITA/$pagina.pdf" ] && [ -s "$USCITA/$pagina.epub" ]; then
+              echo "$pagina $firma" >> fatti.txt
+            else
+              echo "::error::$codice $pagina non riuscito"; echo "$codice" >> falliti.txt
+            fi
+            echo "::endgroup::"
+          done < elenco.txt
+      - if: steps.elenco.outputs.quanti != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -f fatti.txt ] || exit 1
+          while read -r pagina firma; do
+            gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$USCITA/$pagina.pdf" "$USCITA/$pagina.epub" </dev/null
+            jq --arg p "$pagina" --arg f "$firma" '.[$p] = $f' "$STATO" > nuovo.json && mv nuovo.json "$STATO"
+          done < fatti.txt
+          gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$STATO"
+          gh workflow run sito.yml -R "$GITHUB_REPOSITORY"
+      - if: steps.elenco.outputs.quanti != '0'
+        run: "[ ! -f falliti.txt ] || { echo 'Volumi non riusciti:'; cat falliti.txt; exit 1; }"
