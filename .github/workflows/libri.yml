@@ -3,6 +3,10 @@ name: Prepara PDF ed ePub
 # Rifà il PDF e l'ePub dei volumi pronti che sono cambiati, li carica nella release «libri» e aggiorna il sito.
 on:
   workflow_dispatch:
+    inputs:
+      volume:
+        description: Codice di un solo volume, per esempio S14 (vuoto per tutti quelli da rifare)
+        default: ""
 
 permissions:
   contents: read
@@ -42,12 +46,13 @@ jobs:
       - id: elenco
         env:
           GH_TOKEN: ${{ github.token }}
+          SOLO: ${{ inputs.volume }}
         run: |
           gh release view libri -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create libri -R "$GITHUB_REPOSITORY" --title "PDF ed ePub dei volumi" \
               --notes "I file da scaricare, rifatti da soli quando un testo cambia. Testi con licenza CC BY-NC-SA 4.0, da Math 3.0 di Duc-Tam Nguyen."
           gh release download libri -R "$GITHUB_REPOSITORY" -p stato.json -O "$STATO" || echo '{}' > "$STATO"
-          node strumenti/interattivo/sito/da-rifare.js manuale "$STATO" | tee elenco.txt
+          node strumenti/interattivo/sito/da-rifare.js manuale "$STATO" | awk -v s="$SOLO" 's == "" || $1 == s' | tee elenco.txt
           echo "quanti=$(wc -l < elenco.txt)" >> "$GITHUB_OUTPUT"
       - if: steps.elenco.outputs.quanti != '0'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -58,8 +63,8 @@ jobs:
       - if: steps.elenco.outputs.quanti != '0'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends texlive-xetex texlive-latex-extra texlive-pictures \
-            texlive-fonts-extra texlive-lang-italian poppler-utils fonts-cabin
+          sudo apt-get install -qy texlive-xetex texlive-latex-extra texlive-pictures \
+            texlive-fonts-extra texlive-lang-italian poppler-utils fonts-cabin fonts-freefont-otf
           curl -fsSL -o /tmp/pandoc.tar.gz "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-linux-amd64.tar.gz"
           sudo tar -xzf /tmp/pandoc.tar.gz -C /usr/local --strip-components 1
           npm ci --prefix strumenti/interattivo
