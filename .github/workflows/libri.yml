@@ -54,7 +54,11 @@ jobs:
             gh release create libri -R "$GITHUB_REPOSITORY" --title "PDF ed ePub dei volumi" \
               --notes "I file da scaricare, rifatti da soli quando un testo cambia. Testi con licenza CC BY-NC-SA 4.0, da Math 3.0 di Duc-Tam Nguyen."
           gh release download libri -R "$GITHUB_REPOSITORY" -p stato.json -O "$STATO" || echo '{}' > "$STATO"
-          node strumenti/interattivo/sito/da-rifare.js manuale "$STATO" | awk -v s="$SOLO" 's == "" || $1 == s' | tee elenco.txt
+          node strumenti/interattivo/sito/da-rifare.js manuale "$STATO" | awk -v s="$SOLO" 's == "" || $1 == s' > tutti.txt
+          # prima i volumi nuovi, che sul sito non hanno ancora i pulsanti
+          while read -r codice pagina firma; do
+            if jq -e --arg p "$pagina" 'has($p)' "$STATO" >/dev/null; then echo "1 $codice $pagina $firma"; else echo "0 $codice $pagina $firma"; fi
+          done < tutti.txt | sort -s -k1,1 | cut -d' ' -f2- | tee elenco.txt
           echo "quanti=$(wc -l < elenco.txt)" >> "$GITHUB_OUTPUT"
       - if: steps.elenco.outputs.quanti != '0'
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -72,29 +76,28 @@ jobs:
           npm ci --prefix strumenti/interattivo
           cd strumenti/interattivo && npx playwright install --with-deps chromium
       - if: steps.elenco.outputs.quanti != '0'
-        id: costruzione
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$USCITA"
+          sito() { gh workflow run sito.yml -R "$GITHUB_REPOSITORY"; }
+          nuovi=0
           while read -r codice pagina firma; do
+            if jq -e --arg p "$pagina" 'has($p)' "$STATO" >/dev/null; then nuovo=0; else nuovo=1; fi
+            # finiti i volumi nuovi, i loro pulsanti vanno subito sul sito
+            if [ "$nuovo" = 0 ] && [ "$nuovi" = 1 ]; then sito; nuovi=0; fi
             echo "::group::$codice $pagina"
+            # ogni volume si carica appena è pronto: se il lavoro si ferma, quelli finiti restano
             if strumenti/interattivo/stampa/stampa.sh manuale "$USCITA" "$codice" </dev/null &&
-               [ -s "$USCITA/$pagina.pdf" ] && [ -s "$USCITA/$pagina.epub" ]; then
-              echo "$pagina $firma" >> fatti.txt
+               [ -s "$USCITA/$pagina.pdf" ] && [ -s "$USCITA/$pagina.epub" ] &&
+               gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$USCITA/$pagina.pdf" "$USCITA/$pagina.epub" </dev/null &&
+               jq --arg p "$pagina" --arg f "$firma" '.[$p] = $f' "$STATO" > nuovo.json && mv nuovo.json "$STATO" &&
+               gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$STATO" </dev/null; then
+              echo "$pagina" >> fatti.txt; [ "$nuovo" = 0 ] || nuovi=1
             else
               echo "::error::$codice $pagina non riuscito"; echo "$codice" >> falliti.txt
             fi
             echo "::endgroup::"
           done < elenco.txt
-      - if: steps.elenco.outputs.quanti != '0'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          [ -f fatti.txt ] || exit 1
-          while read -r pagina firma; do
-            gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$USCITA/$pagina.pdf" "$USCITA/$pagina.epub" </dev/null
-            jq --arg p "$pagina" --arg f "$firma" '.[$p] = $f' "$STATO" > nuovo.json && mv nuovo.json "$STATO"
-          done < fatti.txt
-          gh release upload libri -R "$GITHUB_REPOSITORY" --clobber "$STATO"
-          gh workflow run sito.yml -R "$GITHUB_REPOSITORY"
-      - if: steps.elenco.outputs.quanti != '0'
-        run: "[ ! -f falliti.txt ] || { echo 'Volumi non riusciti:'; cat falliti.txt; exit 1; }"
+          [ ! -f fatti.txt ] || sito
+          [ ! -f falliti.txt ] || { echo 'Volumi non riusciti:'; cat falliti.txt; exit 1; }
