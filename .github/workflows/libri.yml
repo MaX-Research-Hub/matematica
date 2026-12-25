@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  PANDOC_VERSION: "3.14"
   STATO: ${{ github.workspace }}/stato.json
   USCITA: ${{ github.workspace }}/uscita
 
@@ -59,7 +60,10 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -qy --no-install-recommends texlive-xetex texlive-latex-extra texlive-pictures \
             texlive-fonts-extra texlive-lang-italian poppler-utils fonts-cabin
+          curl -fsSL -o /tmp/pandoc.tar.gz "https://github.com/jgm/pandoc/releases/download/$PANDOC_VERSION/pandoc-$PANDOC_VERSION-linux-amd64.tar.gz"
+          sudo tar -xzf /tmp/pandoc.tar.gz -C /usr/local --strip-components 1
           npm ci --prefix strumenti/interattivo
+          cd strumenti/interattivo && npx playwright install --with-deps chromium
       - if: steps.elenco.outputs.quanti != '0'
         id: costruzione
         run: |
