@@ -1,12 +1,14 @@
 name: Prepara PDF ed ePub
 
-# Rifà il PDF e l'ePub dei volumi pronti che sono cambiati, li carica nella release «libri» e aggiorna il sito.
+# Ogni notte rifà il PDF e l'ePub dei volumi pronti che sono cambiati, li carica nella release «libri» e aggiorna il sito.
 on:
   workflow_dispatch:
     inputs:
       volume:
         description: Codice di un solo volume, per esempio S14 (vuoto per tutti quelli da rifare)
         default: ""
+  schedule:
+    - cron: "41 1 * * *"
 
 permissions:
   contents: read
